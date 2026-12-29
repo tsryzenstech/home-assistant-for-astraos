@@ -1,0 +1,165 @@
+// The line to the home. A small program (engine/) carries the messages of the WebSocket API of
+// Home Assistant; signing in goes over its web address, as in a browser.
+var engine = none
+var turn = 0             // which line is the one that counts
+var known = false        // the home has let us in
+var asks = [:]
+var subs = [:]
+var nth = 0
+var falls = 0
+var why_ = ""
+let demo = app.env("HOME_DEMO") == "1"
+
+func begin_() { if demo { spawn { demoBegin() }; return }; if home_.url == "" { net = [state: "door"] } else { spawn { dial() } } }
+
+/// What the home wants to see at its door: the long-lived token, or a fresh one from the sign-in.
+func pass_() {
+    let k = secret.get("token") ?? ""
+    if k != "" { return k }
+    let r = secret.get("refresh") ?? ""
+    if r == "" { return none }
+    let a = http.post(home_.url + "/auth/token", form: [grant_type: "refresh_token", refresh_token: r, client_id: home_.url + "/"], wait: 15)
+    if a.ok { return a.text.json().access_token }
+    if a.status in [400, 401, 403] { return none }
+    throw t("The home answers with a fault ({})", a.status)
+}
+func dial() {
+    turn += 1; let mine = turn; known = false; why_ = ""
+    net = [state: ents.empty ? "connecting" : "late"]
+    var k = none
+    try { k = pass_() } catch e { if turn == mine { lost(str(e)) }; return }
+    if turn != mine { return }
+    if k == none { out(t("The home does not know this sign-in any more")); return }
+    let p = try app.program("home-engine")
+    if p == none { net = [state: "broken", text: t("This app does not run on this kind of computer")]; return }
+    key_ = k
+    try { engine = process.start([p], onEnd: { c in gone(mine) }) { s in if turn == mine { hear(s) } } } catch e { net = [state: "broken", text: str(e)]; return }
+    engine.write(json([url: home_.url], line: true) + "\n")
+}
+var key_ = ""
+func gone(which) {
+    if which != turn { return }
+    engine = none; known = false
+    let l = asks; asks = [:]; subs = [:]
+    for k, g in l { g.open([success: false, error: [message: "The home cannot be reached"]]) }
+    if net.state in ["door", "broken"] { return }
+    lost(why_)
+}
+/// It is tried again by itself: soon at first, then every half minute.
+func lost(s) {
+    let mine = turn
+    falls += 1
+    net = [state: ents.empty ? "connecting" : "late", text: s, tries: falls]
+    spawn { sleep(min(30, 2 * falls)); if turn == mine and engine == none and net.state in ["connecting", "late"] { dial() } }
+}
+/// Back to the door, with nothing left of this home but its address.
+func out(s = "") {
+    turn += 1; secret.set("token", ""); secret.set("refresh", "")
+    if engine != none { engine.end(); engine = none }
+    known = false; asks = [:]; subs = [:]; ents = [:]; rooms = []; lists = [:]; notes_ = [:]; more = none
+    door = [step: "url", url: home_.url, fields: [], data: [:], flow: "", token: "", busy: false, wrong: s]
+    net = [state: "door"]
+}
+func hear(s) {
+    let m = try s.json()
+    if m == none { return }
+    if kind(m) == "list" { for x in m { hear1(x) } } else { hear1(m) }
+}
+func hear1(m) {
+    if m.line == "closed" { why_ = m.why ?? ""; return }
+    let k = m.type
+    if k == "auth_required" { engine.write(json([type: "auth", access_token: key_], line: true) + "\n") }
+    else if k == "auth_invalid" { out(t("The home does not accept this sign-in")) }
+    else if k == "auth_ok" { known = true; spawn { try { arrive() } catch e { oops(e) } } }
+    else if k == "event" { let f = subs[str(m.id)]; if f != none { f(m.event) } }
+    else if k == "result" { let g = asks[str(m.id)]; if g != none { asks.remove(str(m.id)); g.open(m) } }
+}
+
+/// Asks the home one thing and waits for the answer.
+func ws(what, with = [:]) {
+    if demo { return demoWs(what, with) }
+    if engine == none or not known { throw t("The home cannot be reached") }
+    nth += 1; let k = nth; let g = gate(); asks[str(k)] = g
+    let q = with.copy(); q.id = k; q.type = what
+    engine.write(json(q, line: true) + "\n")
+    let r = g.wait()
+    if not r.success { throw t(r.error?.message ?? "The home did not do it") }
+    return r.result
+}
+func listen(what, with, f) {
+    if demo { return }
+    nth += 1; let k = nth; subs[str(k)] = f
+    let q = with.copy(); q.id = k; q.type = what
+    engine.write(json(q, line: true) + "\n")
+}
+func call_(dom, service, id = none, data = [:]) {
+    let q = [domain: dom, service: service, service_data: data]
+    if id != none { q.target = [entity_id: id] }
+    ws("call_service", q)
+}
+
+// The way in
+
+/// The address as one writes it, and as it is meant: "home.local" is http://home.local:8123.
+func whole_(s) {
+    var u = s.trim().trim("/")
+    if u == "" { return "" }
+    let had = u.has("://")
+    let rest = had ? u.after("://") : u
+    let host = rest.before("/")
+    let near = host.before(":").ends(".local") or host.before(":").ends(".lan") or host.before(":").ends(".home") or not host.before(":").has(".") or host.replace(".", "").replace(":", "").number() != none
+    if had { return u.before("://") + "://" + host }
+    return near ? "http://" + (host.has(":") ? host : host + ":8123") : "https://" + host
+}
+func open_(u) { return u.starts("http://") and whole_(u.after("://").before(":")).starts("https://") }
+func reach() {
+    let u = whole_(door.url)
+    if u == "" or door.busy { return }
+    door.busy = true; door.wrong = ""
+    try {
+        let r = http.get(u + "/auth/providers", wait: 12)
+        if not r.ok { throw t("There is no Home Assistant at this address") }
+        let j = try r.text.json()
+        if j == none { throw t("There is no Home Assistant at this address") }
+        let l = kind(j) == "list" ? j : j.providers ?? []
+        let p = l.find({ it.type == "homeassistant" }) ?? l.find({ it.type != "trusted_networks" })
+        door.url = u; door.by = p != none ? [p.type, p.id] : none
+        if p == none { door.step = "token" } else { flow() }
+    } catch e { door.wrong = str(e).has("connection to the internet") ? t("Nobody answers at this address") : str(e) }
+    door.busy = false
+}
+func post_(path_, body_) {
+    let r = http.post(door.url + path_, body: body_, wait: 20)
+    let j = try r.text.json()
+    if not r.ok or j == none { throw r.status == 404 ? "again" : t("The home answers with a fault ({})", r.status) }
+    return j
+}
+func flow() { let me_ = door.url + "/"; step_(post_("/auth/login_flow", [client_id: me_, handler: door.by, redirect_uri: me_])) }
+let WRONGS = [invalid_auth: "The name or the password is not right", invalid_code: "This code is not right"]
+func step_(r) {
+    if r.type == "form" {
+        let e = r.errors?.base
+        door.flow = r.flow_id; door.fields = r.data_schema ?? []; let had = e != none and door.id == r.step_id ? door.data : [:]
+        door.data = [:]; for f in door.fields { if f.name == "username" and had[f.name] != none { door.data[f.name] = had[f.name] } }
+        door.step = "login"; door.id = r.step_id
+        door.wrong = e == none ? "" : t(WRONGS[e] ?? e)
+        for f in door.fields { if f.type == "select" { door.data[f.name] = f.options?.first?.first } }
+    } else if r.type == "create_entry" {
+        let a = http.post(door.url + "/auth/token", form: [grant_type: "authorization_code", code: r.result, client_id: door.url + "/"], wait: 20)
+        let j = try a.text.json()
+        if not a.ok or j?.refresh_token == none { throw t("The home answers with a fault ({})", a.status) }
+        secret.set("token", ""); secret.set("refresh", j.refresh_token)
+        enter()
+    } else { throw t(r.reason ?? "The home did not do it") }
+}
+func login() {
+    if door.busy { return }
+    let had = door.data
+    if door.fields.some({ (had[it.name] ?? "") == "" }) { return }
+    door.busy = true; door.wrong = ""
+    try { let b = had.copy(); b.client_id = door.url + "/"; step_(post_("/auth/login_flow/" + door.flow, b)) }
+    catch e { if str(e) == "again" { try { flow(); door.wrong = t("That took too long. Once more, please.") } catch x { door.wrong = str(x) } } else { door.wrong = str(e) } }
+    door.busy = false
+}
+func byToken() { let k = door.token.trim(); if k.count < 20 { door.wrong = t("This is no token"); return }; secret.set("refresh", ""); secret.set("token", k); enter() }
+func enter() { home_.url = door.url; door.data = [:]; door.token = ""; door.wrong = ""; falls = 0; ents = [:]; spawn { dial() } }

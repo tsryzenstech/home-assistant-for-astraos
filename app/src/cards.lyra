@@ -1,0 +1,66 @@
+// One card for every thing. The card does what one wants most; its three points show the rest.
+func url(s) { return s == none or s == "" ? "" : s.starts("http") ? s : home_.url + s }
+func fav(e) { return e.id in home_.favs }
+func favour(e) { if fav(e) { home_.favs.remove(e.id) } else { home_.favs.add(e.id) } }
+func look_(e) { let id = e.id; more = [id: id, old: true, hist: none, code: "", all: false] }
+component coin(e, z = 38) { let on = isOn(e); let c = tint(e); stack { symbol(signOf(e) + (on ? ".fill" : ""), z / 2).color(on ? #ffffff : .text2) }.size(z, z).round(z / 2).background(on ? c : .field) }
+component names_(e) { let s = say(e); column(gap: 1, align: .start) { text((e.name), 13.5).weight(600).lines(1).tip((e.name)); if s != "" { text((s), 12.5).color(.text2).lines(1) } }.fillWidth() }
+component dots(e) { iconButton("dots-three", tip: "More") { look_(e) } }
+component round_(sign, tip_, run) { stack { symbol(sign, 16).color(.text) }.size(34, 34).round(17).background(.field).hover().press(0.88).tip(tip_).onTap { run() } }
+
+component tile_(e) {
+    let d = e.dom; let a = e.a; let on = isOn(e)
+    column(gap: 11, align: .fill) {
+        row(gap: 11) {
+            if d == "person" and a.entity_picture != none { photo(url(a.entity_picture)).size(38, 38).round(19) } else { coin(e) }
+            names_(e)
+            if d == "climate" { let v = hold(e, "t", a.temperature); if v != none and on { text(digits_(v) + "°", 21).weight(600).roll() } }
+            else if d == "weather" and a.temperature != none { text(digits_(a.temperature) + "°", 21).weight(600) }
+            else if d == "automation" { toggle(e.s == "on") { v in flip(e) } }
+            dots(e)
+        }
+        if live(e) {
+            if d == "light" and on and a.brightness != none { slider(hold(e, "b", bright(e)), from: 1, to: 100, step: 1, fat: app.dark) { v in wish(e, "b", v, "light", "turn_on", [brightness_pct: v]) } }
+            else if d == "fan" and on and a.percentage != none { slider(hold(e, "p", a.percentage), from: 0, to: 100, step: a.percentage_step ?? 10, fat: app.dark) { v in wish(e, "p", v, "fan", "set_percentage", [percentage: v]) } }
+            else if d == "climate" and on and a.temperature != none { row(gap: 8) { small(t("Wanted")); gap(); round_("minus", "Colder", { warm(e, -1) }); round_("plus", "Warmer", { warm(e, 1) }) } }
+            else if d == "cover" { row(gap: 8) { gap(); round_("arrow-up", "Open", { act(e, "open_cover") }); if bit(a.supported_features, 8) { round_("stop", "Stop", { act(e, "stop_cover") }) }; round_("arrow-down", "Close", { act(e, "close_cover") }); gap() } }
+            else if d == "lock" { if on { button("Lock", style: .main) { act(e, "lock") } } else { button("Unlock") { unlock_(e) } } }
+            else if d == "media_player" and e.s in ["playing", "paused", "idle", "on"] { plays(e) }
+            else if d in ["number", "input_number"] and a.max != none { slider(hold(e, "v", e.s.number() ?? a.min), from: a.min ?? 0, to: a.max, step: a.step ?? 1) { v in wish(e, "v", v, d, "set_value", [value: v]) } }
+            else if d in ["select", "input_select"] { picker(a.options ?? [], e.s) { v in e.s = v; act(e, "select_option", [option: v]) } }
+            else if d in ["vacuum", "lawn_mower"] { sweeps(e) }
+        }
+    }.padding(13, 12).round(16).background(.card).border(.line, 1).hover().press(0.98).opacity(live(e) ? 1 : 0.55)
+        .onTap { if not tap(e) { look_(e) } }
+        .context { command(fav(e) ? "Remove from the favourites" : "Add to the favourites", symbol: "star") { favour(e) }; command("Show everything", symbol: "info") { look_(e) } }
+}
+component plays(e) { let f = e.a.supported_features; let on = e.s == "playing"
+    row(gap: 8) { gap(); if bit(f, 16) { round_("skip-back.fill", "Previous", { act(e, "media_previous_track") }) }; round_(on ? "pause.fill" : "play.fill", on ? "Pause" : "Play", { act(e, "media_play_pause") }); if bit(f, 32) { round_("skip-forward.fill", "Next", { act(e, "media_next_track") }) }; gap() }
+}
+component sweeps(e) { let v = e.dom == "vacuum"; row(gap: 8) { gap(); if isOn(e) { round_("pause.fill", "Pause", { act(e, "pause") }) } else { round_("play.fill", "Start", { act(e, v ? "start" : "start_mowing") }) }; round_("house-simple", "Back to its base", { act(e, v ? "return_to_base" : "dock") }); gap() } }
+
+/// What the cameras saw last. The pictures are fetched while somebody looks.
+state shots = [:]
+var shotAt = 0
+var shotN = 0
+func shoot(e) {
+    let id = e.id; let p = e.a.entity_picture; let x = shots[id]
+    if p == none or demo or x?.busy == true { return }
+    if x == none { shots[id] = [busy: true, at: 0, file: ""] } else { x.busy = true }
+    shotN += 1; let f = "app:cam/" + str(shotN) + ".jpg"
+    let ok = try http.save(url(p), to: f)
+    let s = shots[id]; let old = s.file
+    s.busy = false; s.at = now(); s.bad = ok == none
+    if ok != none { s.file = files.path(f); if old != "" { sleep(0.5); try files.delete(old) } }
+}
+component camera_(e, h = 170) { let s = shots[e.id]; let f = demo ? "app:pics/camera.jpg" : s?.file ?? ""
+    column(gap: 0, align: .fill) {
+        if f != "" { photo(f).height(h).fillWidth() } else { stack { if s?.bad == true { column(gap: 6, align: .center) { symbol("cloud-slash", 24).color(.text3); small("No picture") } } else { ring(none, 22) } }.height(h).fillWidth().background(.field) }
+        row(gap: 10) { names_(e); dots(e) }.padding(13, 9)
+    }.round(16).clip().background(.card).border(.line, 1).press(0.985).onTap { look_(e) }.context { command(fav(e) ? "Remove from the favourites" : "Add to the favourites", symbol: "star") { favour(e) } }
+}
+component cards(l) { let cams = l.filter({ it.dom == "camera" }); let rest = l.filter({ it.dom != "camera" })
+    if not cams.empty { grid(min: 260, gap: 12) { for e in cams { camera_(e).id(e.id).enter(.pop) } } }
+    if not rest.empty { grid(min: 236, gap: 12) { for e in rest { tile_(e).id(e.id).enter(.pop) } } }
+}
+component part(name, sign, l) { if not l.empty { column(gap: 9, align: .fill) { row(gap: 7) { symbol(sign, 15).color(.text2); text(name, 13).weight(600).color(.text2); gap() }.padding(4, 0); cards(l) } } }

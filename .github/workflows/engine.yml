@@ -34,7 +34,7 @@ jobs:
           python3 engine/try.py engine/target/release/home-engine || { docker logs home | tail -40; exit 1; }
       - name: What it needs of the system
         run: |
-          mkdir -p out && cp engine/target/release/home-engine out/ && ls -l out && readelf -d out/home-engine | grep NEEDED
+          mkdir -p out && cp engine/target/release/home-engine out/ && python3 engine/licences.py out/licences && ls -l out && readelf -d out/home-engine | grep NEEDED
           objdump -T out/home-engine | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
       - uses: actions/upload-artifact@v7
         with:

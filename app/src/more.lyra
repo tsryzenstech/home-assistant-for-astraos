@@ -1,0 +1,88 @@
+// Everything about one thing: all it can do, and what it did in the last day.
+let INKS = [#ff3b30, #ff9500, #ffd60a, #34c759, #30d5c8, #0a84ff, #5e5ce6, #bf5af2, #ff375f]
+func colourful(a) { return (a.supported_color_modes ?? []).some({ it in ["hs", "rgb", "xy", "rgbw", "rgbww"] }) }
+func parts_(c) { let s = str(c).replace("#", ""); let h = { x in "0123456789abcdef".find(x.lower()) }; return [0, 2, 4].map({ i in h(s.slice(i, i + 1)) * 16 + h(s.slice(i + 1, i + 2)) }) }
+func utc(x) { return when(x - ahead(x), as: "yyyy-MM-dd") + "T" + when(x - ahead(x), as: "HH:mm:ss") + "+00:00" }
+func past(id) {
+    try {
+        let r = ws("history/history_during_period", [start_time: utc(now() - 86400), end_time: utc(now()), entity_ids: [id], minimal_response: true, no_attributes: true, significant_changes_only: false])
+        let l = (r[id] ?? []).map({ [s: it.s ?? it.state, at: it.lu ?? it.lc ?? iso(it.last_changed) ?? 0] })
+        if more != none and more.id == id { more.hist = l }
+    } catch e { if more != none and more.id == id { more.hist = [] } }
+}
+/// A day of numbers as a line: at most 160 points of it.
+func curve(l, w, h) {
+    let n = l.map({ [it.at, it.s.number()] }).filter({ it[1] != none })
+    if n.count < 2 { return none }
+    let step = max(1, ceil(n.count / 160)); let k = (0..ceil(n.count / step)).map({ i in n[i * step] }); if (n.count - 1) % step != 0 { k.add(n.last) }
+    let v = k.map({ it[1] }); let lo = v.min(); let hi = v.max(); let a = now() - 86400; let span_ = hi - lo == 0 ? 1 : hi - lo
+    let pts = k.map({ str((max(0, it[0] - a) / 86400 * w).round(to: 1)) + " " + str((h - 6 - (it[1] - lo) / span_ * (h - 12)).round(to: 1)) })
+    let last = pts.last.after(" ")
+    return [line: "M" + pts.join("L") + "L" + str(w) + " " + last, lo: lo, hi: hi, first: pts.first.before(" ")]
+}
+component history_(e) { let l = more?.hist
+    if l == none { row { gap(); ring(none, 20); gap() }.padding(10) }
+    else { let c = e.dom in ["sensor", "number", "input_number", "counter"] ? curve(l, 372, 110) : none
+        if c != none {
+            column(gap: 6, align: .fill) {
+                canvas(372, 110) { path(c.line + "L372 110L" + c.first + " 110Z", .accent.fade(0.14)); path(c.line, .accent, line: 2) }
+                row { small(t("24 hours ago")); gap(); small(t("Lowest {}, highest {}", digits_(c.lo), digits_(c.hi))); gap(); small(t("Now")) }
+            }.padding(14).round(14).background(.field)
+        } else if not l.empty {
+            group("The last day") { for x in l.reversed().take(12) { let o = [id: e.id, dom: e.dom, s: x.s, a: [device_class: e.a.device_class, unit_of_measurement: e.a.unit_of_measurement], name: "", lc: x.at]; row { text(say(o), 13).fillWidth(); small(when(x.at)) }.padding(14, 8) } }
+        } else { small("Nothing has changed in the last day") }
+    }
+}
+component line_(name, v) { row(gap: 12) { text(name, 13).color(.text2); gap(); text((v), 13).lines(3) }.padding(14, 8) }
+
+component more_() { let e = ents[more.id]
+    if e != none { let d = e.dom; let a = e.a; let on = isOn(e); let ok = live(e)
+        sheet(close: { more = none }, width: 420) {
+            row(gap: 13) { coin(e, 46); column(gap: 1, align: .start) { text((e.name), 17).weight(650).lines(2); text((say(e)), 13).color(.text2).lines(2) }.fillWidth(); iconButton(fav(e) ? "star.fill" : "star", tip: fav(e) ? "Remove from the favourites" : "Add to the favourites") { favour(e) }; iconButton("x", tip: "Close") { more = none } }
+            scroll { column(gap: 14, align: .fill) {
+                if ok and flips(e) { group { setting(d == "automation" ? "Runs by itself" : "Switched on") { toggle(e.s == "on") { v in flip(e) } }; if d == "automation" { setting("Do it now") { button("Run") { act(e, "trigger"); hint_(t("“{}” is on its way", e.name)) } } } } }
+                if ok and d == "light" and on {
+                    if a.brightness != none { group("Brightness") { slider(hold(e, "b", bright(e)), from: 1, to: 100, step: 1, fat: app.dark, symbol: "sun.fill") { v in wish(e, "b", v, d, "turn_on", [brightness_pct: v]) }.padding(14, 12) } }
+                    if "color_temp" in (a.supported_color_modes ?? []) or a.min_color_temp_kelvin != none { group("White") { row(gap: 10) { small("Warm"); slider(hold(e, "k", a.color_temp_kelvin ?? 3500), from: a.min_color_temp_kelvin ?? 2000, to: a.max_color_temp_kelvin ?? 6500, step: 50) { v in wish(e, "k", v, d, "turn_on", [color_temp_kelvin: v]) }.fillWidth(); small("Cold") }.padding(14, 12) } }
+                    if colourful(a) { group("Colour") { row(gap: 8) { for c in INKS { let k = c; stack { }.size(30, 30).round(15).background(k).press(0.85).onTap { act(e, "turn_on", [rgb_color: parts_(k)]) } } }.padding(14, 12) } }
+                    if not (a.effect_list ?? []).empty { group { setting("Effect") { picker(a.effect_list, a.effect ?? "", hint: "None") { v in act(e, "turn_on", [effect: v]) } } } }
+                }
+                if ok and d == "fan" and on { if a.percentage != none { group("Speed") { slider(hold(e, "p", a.percentage), from: 0, to: 100, step: a.percentage_step ?? 10, fat: app.dark, symbol: "fan.fill") { v in wish(e, "p", v, d, "set_percentage", [percentage: v]) }.padding(14, 12) } }; group { if not (a.preset_modes ?? []).empty { setting("Kind") { picker(a.preset_modes, a.preset_mode ?? "", hint: "None") { v in act(e, "set_preset_mode", [preset_mode: v]) } } }; if a.oscillating != none { setting("Turns to and fro") { toggle(a.oscillating) { v in act(e, "oscillate", [oscillating: v]) } } } } }
+                if ok and d in ["climate", "water_heater"] {
+                    if on and a.temperature != none { row(gap: 18) { gap(); round_("minus", "Colder", { warm(e, -1) }); text(digits_(hold(e, "t", a.temperature)) + "°", 46).weight(650).roll(); round_("plus", "Warmer", { warm(e, 1) }); gap() }.padding(0, 6) }
+                    if on and a.temperature == none and a.target_temp_low != none { group("Between") { setting("Not colder than") { slider(hold(e, "lo", a.target_temp_low), from: a.min_temp ?? 7, to: a.max_temp ?? 35, step: 0.5) { v in wish(e, "lo", v, d, "set_temperature", [target_temp_low: v, target_temp_high: a.target_temp_high]) }.width(170) }; setting("Not warmer than") { slider(hold(e, "hi", a.target_temp_high), from: a.min_temp ?? 7, to: a.max_temp ?? 35, step: 0.5) { v in wish(e, "hi", v, d, "set_temperature", [target_temp_low: a.target_temp_low, target_temp_high: v]) }.width(170) } } }
+                    group {
+                        if a.current_temperature != none { setting("In the room") { text(digits_(a.current_temperature) + "°", 13.5).weight(600) } }
+                        if a.current_humidity != none { setting("Humidity") { text(digits_(a.current_humidity) + "%", 13.5).weight(600) } }
+                        if a.hvac_modes != none { setting("What it does") { picker(a.hvac_modes.map({ [id: it, name: word(it)] }), e.s) { v in act(e, "set_hvac_mode", [hvac_mode: v]) } } }
+                        if a.operation_list != none { setting("What it does") { picker(a.operation_list.map({ [id: it, name: word(it)] }), e.s) { v in act(e, "set_operation_mode", [operation_mode: v]) } } }
+                        if not (a.preset_modes ?? []).empty { setting("Kind") { picker(a.preset_modes.map({ [id: it, name: word(it)] }), a.preset_mode ?? "", hint: "None") { v in act(e, "set_preset_mode", [preset_mode: v]) } } }
+                        if not (a.fan_modes ?? []).empty { setting("Fan") { picker(a.fan_modes.map({ [id: it, name: word(it)] }), a.fan_mode ?? "", hint: "None") { v in act(e, "set_fan_mode", [fan_mode: v]) } } }
+                    }
+                }
+                if ok and d == "cover" { row(gap: 14) { gap(); round_("arrow-up", "Open", { act(e, "open_cover") }); round_("stop", "Stop", { act(e, "stop_cover") }); round_("arrow-down", "Close", { act(e, "close_cover") }); gap() }; if a.current_position != none { group("How far open") { slider(hold(e, "c", a.current_position), from: 0, to: 100, step: 1, fat: app.dark) { v in wish(e, "c", v, d, "set_cover_position", [position: v]) }.padding(14, 12) } } }
+                if ok and d == "valve" { row(gap: 8) { gap(); button("Open") { act(e, "open_valve") }; button("Close") { act(e, "close_valve") }; gap() } }
+                if ok and d == "lock" { if a.code_format != none { field($more.code, hint: "Code", secret: true) }; row(gap: 8) { gap(); let c = more.code == "" ? [:] : [code: more.code]; button("Lock", style: on ? .main : .soft) { act(e, "lock", c) }; button("Unlock") { if confirm(t("Unlock “{}”?", e.name), "", yes: "Unlock") { act(e, "unlock", c) } }; gap() } }
+                if ok and d == "alarm_control_panel" { if a.code_format != none { field($more.code, hint: "Code", secret: true) }; let c = more.code == "" ? [:] : [code: more.code]; let f = a.supported_features
+                    column(gap: 8, align: .fill) { if e.s != "disarmed" { button("Turn the alarm off", style: .main) { act(e, "alarm_disarm", c) } } else { if bit(f, 1) { button("Turn on, somebody is at home") { act(e, "alarm_arm_home", c) } }; if bit(f, 2) { button("Turn on, everybody is away") { act(e, "alarm_arm_away", c) } }; if bit(f, 4) { button("Turn on for the night") { act(e, "alarm_arm_night", c) } } } } }
+                if ok and d == "media_player" { let f = a.supported_features
+                    if a.entity_picture != none { row { gap(); photo(url(a.entity_picture)).size(190, 190).round(16).shadow(20, 8); gap() } }
+                    if a.media_title != none { column(gap: 2, align: .center) { text((a.media_title), 15).weight(600).lines(2); small((a.media_artist ?? a.media_series_title ?? a.app_name ?? "")) }.fillWidth() }
+                    plays(e)
+                    group { if a.volume_level != none { setting("Volume") { slider(hold(e, "l", a.volume_level * 100), from: 0, to: 100, step: 1) { v in wish(e, "l", v, d, "volume_set", [volume_level: v / 100]) }.width(180) } }; if a.is_volume_muted != none { setting("Silent") { toggle(a.is_volume_muted) { v in act(e, "volume_mute", [is_volume_muted: v]) } } }; if not (a.source_list ?? []).empty { setting("Source") { picker(a.source_list, a.source ?? "", hint: "None") { v in act(e, "select_source", [source: v]) } } }; if bit(f, 128) or bit(f, 256) { setting("Switched on") { toggle(e.s != "off") { v in act(e, v ? "turn_on" : "turn_off") } } } } }
+                if d == "camera" { let s = shots[e.id]; let p = demo ? "app:pics/camera.jpg" : s?.file ?? ""; if p != "" { image(p).fit().round(14).height(230) } else { row { gap(); ring(none, 22); gap() }.height(120) } }
+                if ok and d in ["number", "input_number"] and a.max != none { group { slider(hold(e, "v", e.s.number() ?? a.min), from: a.min ?? 0, to: a.max, step: a.step ?? 1, fat: app.dark) { v in wish(e, "v", v, d, "set_value", [value: v]) }.padding(14, 12) } }
+                if ok and d in ["select", "input_select"] { group { setting("Choice") { picker(a.options ?? [], e.s) { v in e.s = v; act(e, "select_option", [option: v]) } } } }
+                if ok and d in ["vacuum", "lawn_mower"] { sweeps(e) }
+                if ok and d == "timer" { row(gap: 8) { gap(); if on { button("Pause") { act(e, "pause") }; button("End") { act(e, "cancel") } } else { button("Start", style: .main) { act(e, "start") } }; gap() } }
+                if ok and d == "update" { group { line_("Here", a.installed_version ?? "?"); line_("New", a.latest_version ?? "?") }; if on and bit(a.supported_features, 1) { button("Install", style: .main) { if confirm(t("Install “{}”?", e.name), "The home does it by itself. It may be away for a moment.", yes: "Install") { act(e, "install") } } } }
+                if ok and d in ["scene", "script", "button", "input_button"] { row { gap(); button("Do it", style: .main) { tap(e) }; gap() } }
+                if d == "weather" { group { for x in [["Temperature", a.temperature, a.temperature_unit], ["Humidity", a.humidity, "%"], ["Wind", a.wind_speed, a.wind_speed_unit], ["Pressure", a.pressure, a.pressure_unit]] { if x[1] != none { line_(x[0], value_(str(x[1]), x[2])) } } } }
+                if d != "camera" { history_(e) }
+                group("About") { let r = rooms.find({ it.id == e.area }); if r != none { line_("Room", r.name) }; if e.device != "" { line_("Device", e.device) }; if e.maker != "" { line_("Made by", e.maker) }; line_("Name in the home", e.id); line_("Changed", when(e.lc, as: "full")) }
+                row { button(more.all ? "Less" : "All it says", style: .plain) { more.all = not more.all }; gap() }
+                if more.all { group { for k, v in a { line_((k.replace("_", " ")), kind(v) in ["list", "map"] ? json(v, line: true).slice(0, 200) : str(v).slice(0, 200)) } } }
+            } }.maxHeight(560)
+        }
+    }
+}

@@ -1,0 +1,146 @@
+// What is in the home: its rooms, its things, and what they are doing.
+
+/// domain: its sign, its colour when it is on, the group it stands in
+let DOMS = [
+    light: ["lightbulb", #ffa800, "lights"], switch: ["plug", #0a84ff, "lights"], input_boolean: ["radio-button", #0a84ff, "lights"], fan: ["fan", #30b8c8, "lights"], humidifier: ["drop-half", #30b8c8, "lights"], siren: ["bell", #ff453a, "lights"],
+    climate: ["thermometer", #ff7a2e, "climate"], water_heater: ["drop", #ff7a2e, "climate"],
+    cover: ["garage", #8e6bf0, "doors"], valve: ["drop", #0a84ff, "doors"], lock: ["lock-simple", #ff453a, "doors"], alarm_control_panel: ["shield", #ff453a, "doors"],
+    media_player: ["speaker-hifi", #bf5af2, "media"], remote: ["television", #bf5af2, "media"],
+    camera: ["security-camera", #30b8c8, "cameras"],
+    scene: ["palette", #bf5af2, "scenes"], script: ["code", #0a84ff, "scenes"], button: ["hand-tap", #0a84ff, "scenes"], input_button: ["hand-tap", #0a84ff, "scenes"], automation: ["robot", #30b050, "scenes"],
+    sensor: ["gauge", #0a84ff, "values"], binary_sensor: ["eye", #0a84ff, "values"], weather: ["cloud-sun", #0a84ff, "values"], sun: ["sun", #ffa800, "values"], person: ["user", #30b050, "values"], device_tracker: ["map-pin", #30b050, "values"],
+    number: ["sliders-horizontal", #0a84ff, "more"], input_number: ["sliders-horizontal", #0a84ff, "more"], select: ["list", #0a84ff, "more"], input_select: ["list", #0a84ff, "more"], vacuum: ["broom", #30b050, "more"], lawn_mower: ["plant", #30b050, "more"], timer: ["timer", #ffa800, "more"], counter: ["plus", #0a84ff, "more"], update: ["arrow-up", #ffa800, "more"], calendar: ["calendar", #ff453a, "more"], todo: ["list", #0a84ff, "more"], text: ["tag", #0a84ff, "more"], input_text: ["tag", #0a84ff, "more"], input_datetime: ["clock", #0a84ff, "more"], event: ["lightning", #ffa800, "more"]]
+let GROUPS = [lights: ["Lights and switches", "lightbulb"], climate: ["Climate", "thermometer"], doors: ["Doors and locks", "door"], media: ["Media", "speaker-hifi"], cameras: ["Cameras", "security-camera"], scenes: ["Scenes and automations", "palette"], more: ["Devices", "sliders-horizontal"], values: ["Sensors", "gauge"]]
+/// Signs for what a thing measures or is
+let CLASSES = [temperature: "thermometer-simple", humidity: "drop-half", moisture: "drop", battery: "battery-high", power: "lightning", energy: "lightning", current: "lightning", voltage: "lightning", illuminance: "sun", motion: "person-simple-walk", occupancy: "person-simple-walk", presence: "house", door: "door", opening: "door", garage_door: "garage", garage: "garage", gate: "garage", window: "frame-corners", smoke: "fire", gas: "fire", carbon_monoxide: "warning-circle", carbon_dioxide: "leaf", pm25: "leaf", pm10: "leaf", aqi: "leaf", volatile_organic_compounds: "leaf", pressure: "gauge", atmospheric_pressure: "gauge", wind_speed: "wind", precipitation: "drop", water: "drop", signal_strength: "waves", timestamp: "clock", duration: "timer", problem: "warning-circle", safety: "shield-warning", tamper: "shield-warning", connectivity: "plugs-connected", plug: "plug", lock: "lock-simple-open", sound: "speaker-high", vibration: "vibrate", light: "sun", heat: "fire", cold: "snowflake", tv: "television", receiver: "speaker-hifi", speaker: "speaker-hifi", outlet: "plug", blind: "rows", shade: "rows", shutter: "rows", curtain: "rows", awning: "sun", damper: "wind", monetary: "tag", distance: "map-pin", weight: "barbell", speed: "gauge", update: "arrow-up", running: "play", moving: "car"]
+let ROOMS = [["sofa", ["living", "soggiorno", "salotto", "wohn", "salon", "sala", "lounge"], "couch"], ["kitchen", ["kitchen", "cucina", "küche", "cuisine", "cocina", "cozinha"], "cooking-pot"], ["bed", ["bed", "camera", "schlaf", "chambre", "dormitorio", "quarto"], "bed"], ["bath", ["bath", "bagno", "bad", "bain", "baño", "banheiro", "shower", "toilet"], "bathtub"], ["work", ["office", "studio", "ufficio", "büro", "bureau", "oficina", "escrit", "work"], "desk"], ["car", ["garage", "box"], "car"], ["green", ["garden", "giardino", "garten", "jardin", "jardín", "jardim", "terra", "balcon", "patio", "outside", "esterno"], "plant"], ["kid", ["kid", "child", "bimb", "kinder", "enfant", "niñ", "baby", "nursery"], "baby"], ["way", ["hall", "corridoio", "ingresso", "flur", "couloir", "entr", "stairs", "scale"], "stairs"], ["wash", ["laundry", "lavander", "wasch", "buanderie", "lavand"], "washing-machine"], ["food", ["dining", "pranzo", "ess", "manger", "comedor", "jantar"], "fork-knife"]]
+func roomSign(n) { let s = n.lower(); for r in ROOMS { if r[1].some({ s.has(it) }) { return r[2] } }; return "house-simple" }
+
+var ents = [:]               // everything, by its name in the home
+var reg = [:]                // what the lists of the home say of it
+state gen = 0                // counts up when something has changed that is to be seen
+state rooms = []             // id, name, sign, floor
+state lists = [:]            // the things of every room, and of every group, in their order
+state notes_ = [:]           // what the home wants to tell
+var stale = false
+var regroup = false
+
+func arrive() {
+    let c = ws("get_config")
+    place = [name: c.location_name ?? "Home", temp: c.unit_system?.temperature ?? "°C", version: c.version ?? ""]
+    let u = try ws("auth/current_user"); who = u?.name ?? ""
+    let floors = [:]; for f in try ws("config/floor_registry/list") ?? [] { floors[f.floor_id] = [name: f.name, level: f.level ?? 0] }
+    let ar = try ws("config/area_registry/list") ?? []
+    let dev = [:]; for d in try ws("config/device_registry/list") ?? [] { dev[d.id] = d }
+    reg = [:]
+    for r in try ws("config/entity_registry/list") ?? [] { let d = r.device_id == none ? none : dev[r.device_id]; reg[r.entity_id] = [area: r.area_id ?? d?.area_id, hidden: r.hidden_by != none or r.entity_category != none, device: d == none ? "" : d.name_by_user ?? d.name ?? "", maker: d == none ? "" : [d.manufacturer, d.model].filter({ it != none }).join(" ")] }
+    rooms = ar.map({ a in [id: a.area_id, name: a.name, sign: roomSign(a.name), floor: a.floor_id == none ? "" : floors[a.floor_id]?.name ?? "", level: a.floor_id == none ? 99 : floors[a.floor_id]?.level ?? 0] }).sortBy({ str(it.level + 100) + it.name.lower() })
+    listen("subscribe_entities", [:]) { e in entered(e) }
+    listen("persistent_notification/subscribe", [:]) { e in noted(e) }
+    falls = 0; net = [state: "online"]
+    if demo { entered([a: demoHome()]); noted([type: "current", notifications: demoNotes()]) }
+}
+
+/// The first look and every change after it, in the short form of the home: a (there), c (changed), r (gone).
+func entered(e) {
+    for id, x in e.a ?? [:] { ents[id] = thing(id, x.s, x.a ?? [:], x.lc ?? now()); regroup = true }
+    for id, x in e.c ?? [:] {
+        let o = ents[id]; let p = x["+"]
+        if o != none {
+            if p != none { if p.s != none { o.s = p.s }; if p.lc != none { o.lc = p.lc }; if p.a != none { for k, v in p.a { o.a[k] = v }; let n = p.a.friendly_name; if n != none and n != o.name { o.name = n; regroup = true } } }
+            for k in x["-"]?.a ?? [] { o.a.remove(k) }
+            if more != none and more.id == id and p?.s != none { more.old = true }
+        }
+    }
+    for id in e.r ?? [] { ents.remove(id); regroup = true }
+    stale = true
+}
+func thing(id, s, a, lc) { let d = id.before("."); let r = reg[id]; return [id: id, dom: d, s: s, a: a, lc: lc, name: a.friendly_name ?? id.after(".").replace("_", " "), area: r?.area ?? "", hidden: r?.hidden ?? false, device: r?.device ?? "", maker: r?.maker ?? ""] }
+/// Who stands where. Done only when something came, went, or got another name.
+func sort_() {
+    let l = ents.values.filter({ it.hidden != true and DOMS[it.dom] != none }).sortBy({ it.name.lower() }); let o = [all: l]
+    for g, x in GROUPS { let k = g; o[k] = l.filter({ DOMS[it.dom][2] == k }) }
+    for r in rooms { let k = r.id; o["room " + k] = l.filter({ it.area == k }) }
+    lists = o
+}
+func noted(e) {
+    let l = e.notifications ?? [:]
+    if e.type == "removed" { for k, v in l { notes_.remove(k) } }
+    else { if e.type == "current" { notes_ = [:] }; for k, v in l { notes_[k] = v; if e.type == "added" and set_.tell { notify(v.title ?? "Home Assistant", v.message ?? "", symbol: "house-line.fill") { open("main") } } } }
+}
+
+// What things say of themselves
+func bit(n, b) { return floor((n ?? 0) / b) % 2 == 1 }
+func live(e) { return e.s != "unavailable" }
+func flips(e) { return e.dom in ["light", "switch", "input_boolean", "fan", "humidifier", "siren", "automation"] }
+func isOn(e) { let d = e.dom; let s = e.s; return flips(e) ? s == "on" : d == "binary_sensor" ? s == "on" : d == "climate" or d == "water_heater" ? s != "off" and live(e) : d == "cover" or d == "valve" ? s in ["open", "opening", "closing"] : d == "lock" ? s in ["unlocked", "open", "unlocking", "jammed"] : d == "media_player" ? s in ["playing", "on", "buffering"] : d == "person" or d == "device_tracker" ? s == "home" : d == "alarm_control_panel" ? s != "disarmed" and live(e) : d == "vacuum" ? s in ["cleaning", "returning"] : d == "lawn_mower" ? s == "mowing" : d == "timer" ? s == "active" : d == "update" ? s == "on" : d == "sun" ? s == "above_horizon" : false }
+func signOf(e) {
+    let c = e.a.device_class; let d = e.dom; let k = c == none ? none : CLASSES[c]
+    if d == "lock" { return isOn(e) ? "lock-simple-open" : "lock-simple" }
+    if d == "climate" and e.s in ["cool", "fan_only"] { return "snowflake" }
+    if c == "door" and isOn(e) { return "door-open" }
+    if d == "sensor" and k == none and (e.a.unit_of_measurement ?? "").starts("°") { return "thermometer-simple" }
+    return k ?? DOMS[d][0]
+}
+func tint(e) { let c = e.a.rgb_color; if e.dom == "light" and c != none and e.s == "on" and max(c[0], c[1], c[2]) - min(c[0], c[1], c[2]) > 60 { return rgb(c[0] / 255, c[1] / 255, c[2] / 255) }; if e.dom == "climate" and e.s in ["cool", "fan_only"] { return #0a84ff }; if e.dom == "binary_sensor" and e.a.device_class in ["smoke", "gas", "carbon_monoxide", "problem", "safety", "tamper", "moisture"] { return #ff453a }; return DOMS[e.dom][1] }
+
+let SAID = [on: "On", off: "Off", open: "Open", closed: "Closed", opening: "Opening…", closing: "Closing…", locked: "Locked", unlocked: "Unlocked", locking: "Locking…", unlocking: "Unlocking…", jammed: "Jammed", heat: "Heating", cool: "Cooling", heat_cool: "Heating and cooling", auto: "Automatic", dry: "Drying", fan_only: "Only the fan", heating: "Heating", cooling: "Cooling", drying: "Drying", idle: "Idle", playing: "Playing", paused: "Paused", standby: "Standby", buffering: "Loading…", home: "At home", not_home: "Away", disarmed: "Off", armed_home: "On, at home", armed_away: "On, away", armed_night: "On, night", armed_vacation: "On, on holiday", armed_custom_bypass: "On", pending: "One moment…", arming: "Turning on…", triggered: "Alarm!", cleaning: "Cleaning", docked: "At its base", returning: "Going back", error: "Fault", mowing: "Mowing", active: "Running", above_horizon: "Up", below_horizon: "Down", unknown: "Unknown", unavailable: "Not available", preheating: "Heating up", defrosting: "Defrosting",
+    sunny: "Sunny", cloudy: "Cloudy", partlycloudy: "Partly cloudy", rainy: "Rain", pouring: "Heavy rain", snowy: "Snow", fog: "Fog", windy: "Wind", lightning: "Lightning", hail: "Hail", exceptional: "Severe weather"]
+let SAID2 = [["clear-night", "Clear night"], ["snowy-rainy", "Sleet"], ["lightning-rainy", "Thunderstorm"], ["windy-variant", "Wind"]]
+/// What yes and no mean for a sensor that knows only the two: door open or closed.
+let PAIRS = [door: ["Open", "Closed"], window: ["Open", "Closed"], opening: ["Open", "Closed"], garage_door: ["Open", "Closed"], motion: ["Motion", "Quiet"], occupancy: ["Somebody is there", "Nobody is there"], presence: ["At home", "Away"], moisture: ["Wet", "Dry"], smoke: ["Smoke!", "No smoke"], gas: ["Gas!", "No gas"], carbon_monoxide: ["Gas!", "No gas"], problem: ["Problem", "All is well"], safety: ["Not safe", "Safe"], tamper: ["Tampered with", "All is well"], battery: ["Battery low", "Battery fine"], connectivity: ["Connected", "Not connected"], lock: ["Unlocked", "Locked"], plug: ["Plugged in", "Not plugged in"], power: ["Power", "No power"], running: ["Running", "Not running"], light: ["Light", "Dark"], heat: ["Hot", "Normal"], cold: ["Cold", "Normal"], sound: ["Sound", "Quiet"], vibration: ["Vibration", "Quiet"], update: ["Update available", "Up to date"], battery_charging: ["Charging", "Not charging"], moving: ["Moving", "Still"]]
+func word(s) { let k = SAID[s] ?? SAID2.find({ it[0] == s })?.last; if k != none { return t(k) }; let v = s.replace("_", " "); return v.slice(0, 1).upper() + v.slice(1) }
+func digits_(n) { let a = abs(n); return str(a >= 1000 ? n.round() : a >= 20 ? n.round(to: 1) : n.round(to: 2)) }
+func value_(s, unit) { let n = s.number(); if n == none { return word(s) }; let u = unit ?? ""; return digits_(n) + (u == "" ? "" : u in ["%", "°", "°C", "°F"] ? (u == "%" ? "%" : u) : " " + u) }
+/// "2026-12-29T08:00:00+00:00" as a time
+func iso(s) {
+    if s == none or s.count < 19 { return none }
+    let p = { a, b in s.slice(a, b).number() ?? 0 }
+    let l = time(p(0, 4), p(5, 7), p(8, 10), p(11, 13), p(14, 16), p(17, 19)); let r = s.slice(19); let i = r.count - 6
+    let z = r.count >= 6 and r.slice(i, i + 1) in ["+", "-"] ? (r.slice(i, i + 1) == "-" ? -1 : 1) * ((r.slice(i + 1, i + 3).number() ?? 0) * 3600 + (r.slice(i + 4, i + 6).number() ?? 0) * 60) : 0
+    return l + ahead(l) - z
+}
+func bright(e) { return max(1, ((e.a.brightness ?? 255) / 2.55).round()) }
+func say(e) {
+    let s = e.s; let a = e.a; let d = e.dom
+    if s == "unavailable" { return t("Not available") }
+    if s == "unknown" { return d in ["scene", "button", "input_button", "script", "event"] ? "" : t("Unknown") }
+    if d == "light" { return s == "on" and a.brightness != none ? t("On") + ", " + str(hold(e, "b", bright(e))) + "%" : word(s) }
+    if d == "fan" { return s == "on" and a.percentage != none ? t("On") + ", " + str(hold(e, "p", a.percentage).round()) + "%" : word(s) }
+    if d == "climate" { let c = a.current_temperature; let w = word(a.hvac_action ?? s); return c == none ? w : digits_(c) + "°, " + w }
+    if d == "cover" { let p = a.current_position; return s == "open" and p != none and p < 100 ? t("{}% open", p) : word(s) }
+    if d == "media_player" { return a.media_title != none and s in ["playing", "paused"] ? a.media_title : word(s) }
+    if d == "binary_sensor" { let p = PAIRS[a.device_class ?? "?"]; return p == none ? word(s) : t(s == "on" ? p[0] : p[1]) }
+    if d == "weather" { return word(s) }
+    if d in ["scene", "button", "input_button", "event"] or d == "sensor" and a.device_class == "timestamp" { let w = iso(s); return w == none ? "" : when(w) }
+    if d == "script" { return s == "on" ? t("Running") : "" }
+    if d == "update" { return s == "on" ? t("Update available") : t("Up to date") }
+    if d in ["sensor", "number", "input_number", "counter"] { return value_(d in ["number", "input_number"] ? str(hold(e, "v", s)) : s, a.unit_of_measurement) }
+    if d == "calendar" { return s == "on" ? a.message ?? t("Now") : a.message ?? t("Nothing") }
+    return word(s)
+}
+
+// What they are told to do
+var pend = [:]      // what a finger on a slider wants, sent four times a second at most
+var held = [:]      // what was just asked for, shown until the home says it itself
+func hold(e, k, v) { let h = held[e.id + " " + k]; return h != none ? h.v : v }
+func wish(e, k, v, dom, service, data) { held[e.id + " " + k] = [v: v, till: now() + 2]; pend[e.id + " " + k] = [dom: dom, service: service, id: e.id, data: data]; stale = true }
+func tick_() {
+    if not pend.empty { let l = pend; pend = [:]; for k, p in l { let x = p; spawn { try { call_(x.dom, x.service, x.id, x.data) } catch e { oops(e) } } } }
+    let n = now(); let old = held.keys.filter({ held[it].till < n }); for k in old { held.remove(k); stale = true }
+    if regroup { regroup = false; sort_() }
+    if stale { stale = false; gen += 1 }
+}
+func act(e, service, data = [:], dom = none) { let x = e; spawn { try { call_(dom ?? x.dom, service, x.id, data) } catch f { oops(f) } } }
+func flip(e) { if not live(e) { return }; let was = e.s; let on = was == "on"; e.s = on ? "off" : "on"; gen += 1; let x = e; spawn { try { call_("homeassistant", on ? "turn_off" : "turn_on", x.id) } catch f { x.s = was; gen += 1; oops(f) } } }
+/// What a press on its card does; false: there is nothing to do, it is looked at.
+func tap(e) {
+    let d = e.dom
+    if not live(e) { return false }
+    if flips(e) and d != "automation" { flip(e); return true }
+    if d in ["scene", "script"] { act(e, "turn_on"); hint_(t("“{}” is on its way", e.name)); return true }
+    if d in ["button", "input_button"] { act(e, "press"); hint_(t("“{}” is on its way", e.name)); return true }
+    return false
+}
+func warm(e, by) { let a = e.a; let st = a.target_temp_step ?? 0.5; let v = hold(e, "t", a.temperature); if v == none { return }; let n = min(a.max_temp ?? 99, max(a.min_temp ?? 0, v + by * st)); wish(e, "t", n, e.dom, "set_temperature", [temperature: n]) }
+func unlock_(e) { if confirm(t("Unlock “{}”?", e.name), "", yes: "Unlock") { act(e, "unlock") } }

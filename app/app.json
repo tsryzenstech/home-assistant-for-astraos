@@ -1,0 +1,12 @@
+{
+  "id": "home-assistant-for-astraos",
+  "name": "Home Assistant (for astraOS)",
+  "version": "1.0",
+  "author": "ryzen's tech!",
+  "about": "Your Home Assistant on astraOS: rooms, lights, climate, media, cameras and sensors. Unofficial app, not affiliated with the Open Home Foundation or Nabu Casa. Made with tungstenite and rustls.",
+  "icon": "icon.png",
+  "category": "tools",
+  "words": ["home assistant", "smart home", "casa", "domotica", "lights", "luci", "hass", "thermostat", "termostato"],
+  "allow": ["programs", "network"],
+  "system": "27.1"
+}
