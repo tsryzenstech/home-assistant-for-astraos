@@ -1,0 +1,7 @@
+# The home that `try.py` visits.
+api:
+frontend:
+config:
+demo:
+input_boolean:
+  lamp: { name: Lamp }

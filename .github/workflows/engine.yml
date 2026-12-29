@@ -1,0 +1,42 @@
+name: engine
+on:
+  push:
+    paths: ["engine/**", ".github/workflows/engine.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: engine
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+      - run: cargo test --locked
+        working-directory: engine
+      - run: cargo build --release --locked
+        working-directory: engine
+      - name: With a real Home Assistant
+        run: |
+          mkdir -p /tmp/home && cp engine/home.yaml /tmp/home/configuration.yaml
+          docker run -d --name home --network host -v /tmp/home:/config ghcr.io/home-assistant/home-assistant:stable
+          python3 engine/try.py engine/target/release/home-engine || { docker logs home | tail -40; exit 1; }
+      - name: What it needs of the system
+        run: |
+          mkdir -p out && cp engine/target/release/home-engine out/ && ls -l out && readelf -d out/home-engine | grep NEEDED
+          objdump -T out/home-engine | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-${{ matrix.arch }}
+          path: out/
