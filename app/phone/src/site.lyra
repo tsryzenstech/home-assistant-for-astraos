@@ -1,0 +1,13 @@
+// What this app shows on a phone, and what is said about it. How it does so is in main.lyra, which all apps of this kind share
+// (mobile/clients/site of github.com/tnuproject/astraos).
+let NAME = "Home Assistant"
+let SITE = "https://www.home-assistant.io/"
+let HOSTS = ["nabu.casa"]
+let COMPANY = "the Open Home Foundation or Nabu Casa"
+/// The places in the bar below: symbol, name, address. None: the site has a bar of its own.
+let SECTIONS = []
+let DRESS = ""
+let FACTS = [["Your own home", "Your dashboards, rooms, automations and history, as your Home Assistant shows them."], ["Where it is", "The app speaks only with the address that you enter. You sign in there, with the name you have at home."], ["Only yours", "Sign-in and history are kept in this app, apart from your browser."]]
+/// What has to be known first, for a service that everybody has at a place of their own: a hint and a word about it.
+let ASKS = ["homeassistant.local:8123", "The address of your Home Assistant, at home or from outside."]
+let LINKS = [["github.com/tsryzenstech/home-assistant-for-astraos", "https://github.com/tsryzenstech/home-assistant-for-astraos"], ["home-assistant.io", "https://www.home-assistant.io/"]]
