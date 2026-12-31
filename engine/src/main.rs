@@ -4,7 +4,9 @@
 //! every line is a message of the WebSocket API of Home Assistant, in both directions, as it is.
 //! What this program says itself has the key "line": `{"line": "open"}` and
 //! `{"line": "closed", "why": "…"}`, after which it ends. It keeps nothing.
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 use tungstenite::{Error, Message, client::IntoClientRequest, stream::MaybeTlsStream};
@@ -37,17 +39,29 @@ fn why(e: &Error) -> String {
     }
 }
 
-/// Carries messages until one of the two sides ends.
-fn carry(url: &str, rx: &Receiver<String>) -> Result<(), String> {
+/// Sleeps until the home says something, or `wake` does, or the time is over: in a phone this program is awake only
+/// when there is something to do.
+fn wait(home: i32, wake: &mut UnixStream, ms: i32) {
+    let mut l = [home, wake.as_raw_fd()].map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 });
+    // SAFETY: two descriptors that are open for as long as this takes
+    if unsafe { libc::poll(l.as_mut_ptr(), 2, ms) } > 0 && l[1].revents != 0 {
+        let _ = wake.read(&mut [0; 64]);
+    }
+}
+
+/// Carries messages until one of the two sides ends. `wake` can be read when there is something in `rx`, or it has ended.
+fn carry(url: &str, rx: &Receiver<String>, wake: &mut UnixStream) -> Result<(), String> {
     let req = url.into_client_request().map_err(|e| why(&e))?;
     let (mut ws, _) = tungstenite::connect(req).map_err(|e| why(&e))?;
     // Reading waits only a moment, so that what is to be sent is never kept waiting.
     let nap = Some(Duration::from_millis(40));
-    let _ = match ws.get_ref() {
-        MaybeTlsStream::Plain(s) => s.set_read_timeout(nap),
-        MaybeTlsStream::Rustls(s) => s.sock.set_read_timeout(nap),
-        _ => Ok(()),
+    let home = match ws.get_ref() {
+        MaybeTlsStream::Plain(s) => s,
+        MaybeTlsStream::Rustls(s) => &s.sock,
+        _ => return Err("no line of this kind".into()),
     };
+    let _ = home.set_read_timeout(nap);
+    let home = home.as_raw_fd();
     say(r#"{"line":"open"}"#);
     let mut heard = Instant::now();
     let mut asked = false;
@@ -73,7 +87,7 @@ fn carry(url: &str, rx: &Receiver<String>) -> Result<(), String> {
                     _ => {}
                 }
             }
-            Err(Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => wait(home, wake, 5000),
             Err(e) => return Err(why(&e)),
         }
         // A home that has not been heard for a while is asked, and given up if it stays silent.
@@ -96,16 +110,29 @@ fn main() {
         say(r#"{"line":"closed","why":"this is no address of a home"}"#);
         std::process::exit(2);
     };
+    // (Android keeps the authorities that everybody trusts in a place of its own)
+    #[cfg(target_os = "android")]
+    for d in ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"] {
+        if std::env::var_os("SSL_CERT_DIR").is_none() && std::path::Path::new(d).is_dir() {
+            // SAFETY: there is no other thread yet
+            unsafe { std::env::set_var("SSL_CERT_DIR", d) };
+        }
+    }
     let (tx, rx) = channel();
+    let Ok((mut call, mut wake)) = UnixStream::pair() else { std::process::exit(3) };
     std::thread::spawn(move || {
         for l in std::io::stdin().lock().lines() {
-            let Ok(l) = l else { return };
+            let Ok(l) = l else { break };
             if !l.trim().is_empty() && tx.send(l).is_err() {
-                return;
+                break;
             }
+            let _ = call.write_all(b".");
         }
+        // (first the end of the words, then the call: whoever wakes finds it)
+        drop(tx);
+        drop(call);
     });
-    let r = carry(&url, &rx);
+    let r = carry(&url, &rx, &mut wake);
     let end = match &r {
         Ok(()) => serde_json::json!({ "line": "closed" }),
         Err(w) => serde_json::json!({ "line": "closed", "why": w }),
@@ -138,12 +165,18 @@ mod tests {
             while ws.read().is_ok() {}
         });
         let (tx, rx) = channel();
-        tx.send(r#"{"type":"auth"}"#.to_string()).unwrap();
+        let (mut call, mut wake) = UnixStream::pair().unwrap();
         std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            tx.send(r#"{"type":"auth"}"#.to_string()).unwrap();
+            call.write_all(b".").unwrap();
             std::thread::sleep(Duration::from_millis(300));
             drop(tx);
         });
-        assert_eq!(carry(&format!("ws://{at}/api/websocket"), &rx), Ok(()));
+        let from = Instant::now();
+        assert_eq!(carry(&format!("ws://{at}/api/websocket"), &rx, &mut wake), Ok(()));
+        // (it was woken, and did not sleep through both)
+        assert!(from.elapsed() < Duration::from_secs(3));
         home.join().unwrap();
     }
 }

@@ -31,7 +31,7 @@ func dial() {
     if turn != mine { return }
     if k == none { out(t("The home does not know this sign-in any more")); return }
     let p = try app.program("home-engine")
-    if p == none { net = [state: "broken", text: t("This app does not run on this kind of computer")]; return }
+    if p == none { net = [state: "broken", text: t((phone_ ? "This app does not run on this kind of phone" : "This app does not run on this kind of computer"))]; return }
     key_ = k
     try { engine = process.start([p], onEnd: { c in gone(mine) }) { s in if turn == mine { hear(s) } } } catch e { net = [state: "broken", text: str(e)]; return }
     engine.write(json([url: home_.url], line: true) + "\n")

@@ -219,3 +219,9 @@ Your dashboards, rooms, automations and history, as your Home Assistant shows th
 Where it is = Onde está
 The app speaks only with the address that you enter. You sign in there, with the name you have at home. = A app só fala com o endereço que introduzir. Inicia sessão aí, com o nome que tem em casa.
 The address of your Home Assistant, at home or from outside. = O endereço do seu Home Assistant, em casa ou de fora.
+Stay when the app is closed = Continuar ligada com a aplicação fechada
+The sign-in goes from this phone. Your home stays as it is. = A sessão é removida deste telemóvel. A tua casa fica como está.
+The app speaks only with the address that you give it. The sign-in is kept on this phone, where other apps cannot read it. = A aplicação só fala com o endereço que lhe dás. A sessão fica neste telemóvel, onde outras aplicações não a podem ler.
+This app does not run on this kind of phone = Esta aplicação não funciona neste tipo de telemóvel
+One thing = Uma coisa
+{} things = {} coisas

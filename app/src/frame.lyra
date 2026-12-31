@@ -1,0 +1,67 @@
+// What is different on a computer and on a phone: there app/phone/src/frame.lyra stands in the place of this file.
+let phone_ = false
+func z(n) { return n }
+
+component side_() {
+    sidebar(width: 232) {
+        search($find)
+        gap(4)
+        sideItem("Overview", symbol: "house-line", selected: at == "overview" and find == "") { go_("overview") }
+        let floors = rooms.map({ it.floor }).unique()
+        for f in floors { section(f == "" ? t("Rooms") : f); for r in rooms.filter({ it.floor == f }) { let k = "room " + r.id; let n = (lists[k] ?? []).tally({ it.dom == "light" and it.s == "on" }); sideItem((r.name), symbol: r.sign, selected: at == k and find == "", badge: n > 0 ? str(n) : "") { go_(k) }.id(k) } }
+        section("Everything")
+        for g, x in GROUPS { let k = g; if not (lists[k] ?? []).empty { sideItem(x[0], symbol: x[1], selected: at == k and find == "") { go_(k) }.id(k) } }
+        gap(10)
+        sideItem("Settings", symbol: "gear-six", selected: at == "settings" and find == "") { go_("settings") }
+    }
+}
+
+component body_() { let q = find.trim() != ""; let r = at.starts("room ") ? rooms.find({ "room " + it.id == at }) : none
+    column(gap: 0, align: .fill) {
+        header(q ? t("Found") : at == "overview" ? "" : at == "settings" ? t("Settings") : r != none ? r.name : t(GROUPS[at]?.first ?? "")) { if net.state == "late" { ring(none, 15); small("The home does not answer. Trying again…") }; if r != none and not q and (lists[at] ?? []).some({ it.dom == "light" and it.s == "on" }) { let id = r.id; button("Lights off", symbol: "lightbulb") { let l = (lists[at] ?? []).filter({ it.dom == "light" }).map({ it.id }); spawn { try { call_("light", "turn_off", l) } catch e { oops(e) } } } } }
+        scroll { column(gap: 20, align: .fill) {
+            if q { let l = shown(); if l.empty { nothing("magnifying-glass", "Nothing found", "") } else { listing_(l) } }
+            else if at == "overview" { overview() }
+            else if at == "settings" { settings_() }
+            else { let l = lists[at] ?? []; if l.empty { nothing("house-simple", "Nothing here yet", "Things get their room in Home Assistant, under Settings and Areas.") } else if GROUPS[at] != none { cards(l) } else { listing_(l) } }
+        }.padding(22, 4).padding(bottom: 30).maxWidth(at == "settings" and not q ? 680 : 1500) }.fill().id("b" + at + (q ? "q" : ""))
+    }.fill()
+}
+
+component welcome() { let s = net.state
+    stack { stack { gap() }.fill().background(app.dark ? gradient(#0d2a36, #101014, kind: "slant") : gradient(#dff4fd, #f7f7fa, kind: "slant"))
+        if s == "broken" { nothing("warning-circle", "The app cannot go on", net.text ?? "") }
+        else if s == "connecting" { column(gap: 14, align: .center) { appIcon(76).round(18); ring(none, 26); text((t("Looking for {}…", home_.url)), 13.5).color(.text2); if (net.text ?? "") != "" { text((net.text), 12.5).color(.text2).maxWidth(420); row(gap: 8) { button("Try now") { spawn { dial() } }; button("Another home", style: .plain) { out() } } } } }
+        else { row(gap: 56) {
+            column(gap: 18) { appIcon(76).round(18).enter(.pop); text("Home Assistant", 32).weight(750); small(t("for astraOS")); text(t("Your rooms, lights and everything else at home, on astraOS."), 15).color(.text2); small(t("Unofficial. Not affiliated with the Open Home Foundation or Nabu Casa.")); button("App Info", style: .plain) { open("info") }.offset(-15, 0) }.width(330)
+            doorForm().width(330)
+        } }
+    }.fill()
+}
+
+window info "App Info", width: 480, height: 620, minWidth: 380 { scroll { infoBody().padding(22).padding(top: 48) }.fill() }
+
+window main "Home Assistant (for astraOS)", width: 1120, height: 740, minWidth: 760, minHeight: 480 {
+    let n = gen
+    stack {
+        if net.state in ["online", "late"] { split { side_(); body_() } } else { welcome() }
+        if remark != none { toast().at(0.5, 0).offset(0, 62).enter(.pop).exit(.fade) }
+        if more != none and ents[more.id] != none { more_() }
+    }.fill()
+}
+menu "Home" {
+    let on = net.state in ["online", "late"]
+    command("Search", symbol: "magnifying-glass", keys: "cmd+k", disabled: not on) { win.focus("find") }
+    command("All lights off", symbol: "lightbulb", keys: "cmd+shift+l", disabled: not on) { spawn { try { call_("light", "turn_off", "all") } catch e { oops(e) } } }
+    line()
+    command("Connect again", symbol: "arrows-clockwise", keys: "cmd+r", disabled: demo or not on) { if engine != none { engine.end() } else { spawn { dial() } } }
+    line()
+    command("App Info", symbol: "info") { open("info") }
+}
+menu "View" {
+    let on = net.state in ["online", "late"]
+    command("Overview", symbol: "house-line", keys: "cmd+1", disabled: not on) { go_("overview") }
+    for i, r in rooms.take(8) { let k = "room " + r.id; command((r.name), symbol: r.sign, keys: "cmd+" + str(i + 2)) { go_(k) } }
+    line()
+    command("Settings", symbol: "gear-six", keys: "cmd+comma", disabled: not on) { go_("settings") }
+}

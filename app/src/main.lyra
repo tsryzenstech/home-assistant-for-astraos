@@ -6,7 +6,7 @@ state net = [state: "connecting"]
 state door = [step: "url", url: "", fields: [], data: [:], flow: "", token: "", busy: false, wrong: ""]
 state place = [name: "", temp: "°C", version: ""]
 state who = ""
-state at = "now"               // now, settings, a group, or "room " and its name
+state at = "overview"               // now, settings, a group, or "room " and its name
 state find = ""
 state more = none              // the thing that is looked at
 state remark = none
@@ -31,21 +31,8 @@ func watch_() {
 func oops(e) { remark = [text: t(str(e)), at: now(), bad: true] }
 func hint_(s) { remark = [text: s, at: now(), bad: false] }
 func go_(x) { at = x; find = ""; more = none }
-func shown() { let q = find.trim().lower(); let l = lists.all ?? []; return q != "" ? l.filter({ e in e.name.lower().has(q) or e.id.has(q) or (rooms.find({ it.id == e.area })?.name ?? "").lower().has(q) }).take(60) : at == "now" ? home_.favs.map({ ents[it] }).filter({ it != none }) : lists[at] ?? [] }
+func shown() { let q = find.trim().lower(); let l = lists.all ?? []; return q != "" ? l.filter({ e in e.name.lower().has(q) or e.id.has(q) or (rooms.find({ it.id == e.area })?.name ?? "").lower().has(q) }).take(60) : at == "overview" ? home_.favs.map({ ents[it] }).filter({ it != none }) : lists[at] ?? [] }
 
-component side_() {
-    sidebar(width: 232) {
-        search($find)
-        gap(4)
-        sideItem("Overview", symbol: "house-line", selected: at == "now" and find == "") { go_("now") }
-        let floors = rooms.map({ it.floor }).unique()
-        for f in floors { section(f == "" ? t("Rooms") : f); for r in rooms.filter({ it.floor == f }) { let k = "room " + r.id; let n = (lists[k] ?? []).tally({ it.dom == "light" and it.s == "on" }); sideItem((r.name), symbol: r.sign, selected: at == k and find == "", badge: n > 0 ? str(n) : "") { go_(k) }.id(k) } }
-        section("Everything")
-        for g, x in GROUPS { let k = g; if not (lists[k] ?? []).empty { sideItem(x[0], symbol: x[1], selected: at == k and find == "") { go_(k) }.id(k) } }
-        gap(10)
-        sideItem("Settings", symbol: "gear-six", selected: at == "settings" and find == "") { go_("settings") }
-    }
-}
 func sums() {
     let l = lists.all ?? []; let o = []
     let n = l.tally({ it.dom == "light" and it.s == "on" }); o.add(n == 0 ? t("All the lights are off") : n == 1 ? t("One light is on") : t("{} lights are on", n))
@@ -67,55 +54,37 @@ component overview() { let l = lists.all ?? []; let mine_ = shown(); let on = l.
 component listing_(l) { for g, x in GROUPS { let k = g; part(x[0], x[1], l.filter({ DOMS[it.dom][2] == k })) } }
 component settings_() {
     group("Your home") { setting("Name") { text((place.name), 13.5).weight(600) }; setting("Address") { text((home_.url), 13).color(.text2) }; if who != "" { setting("Signed in as") { text((who), 13.5).weight(600) } }; setting("Home Assistant") { text((place.version), 13.5).color(.text2) }; setting("Open in the browser") { button("Open") { app.open(home_.url) } } }
-    group { setting("Notifications", sub: "What the home wants to tell you") { toggle($set_.tell) }; setting("Stay when the window is closed", sub: "The line to the home stays, and you are told.") { toggle($set_.stay) { v in app.stay(v) } } }
-    row { button("Sign out", style: .red) { if confirm("Sign out?", "The sign-in goes from this computer. Your home stays as it is.", yes: "Sign out", red: true) { let r = secret.get("refresh") ?? ""; if r != "" and not demo { try http.post(home_.url + "/auth/revoke", form: [token: r], wait: 6) }; home_.favs = []; out() } }; gap() }
+    group { setting("Notifications", sub: "What the home wants to tell you") { toggle($set_.tell) }; setting(phone_ ? "Stay when the app is closed" : "Stay when the window is closed", sub: "The line to the home stays, and you are told.") { toggle($set_.stay) { v in app.stay(v) } } }
+    row { button("Sign out", style: .red) { if confirm("Sign out?", (phone_ ? "The sign-in goes from this phone. Your home stays as it is." : "The sign-in goes from this computer. Your home stays as it is."), yes: "Sign out", red: true) { let r = secret.get("refresh") ?? ""; if r != "" and not demo { try http.post(home_.url + "/auth/revoke", form: [token: r], wait: 6) }; home_.favs = []; out() } }; gap() }
     infoBody()
-}
-component body_() { let q = find.trim() != ""; let r = at.starts("room ") ? rooms.find({ "room " + it.id == at }) : none
-    column(gap: 0, align: .fill) {
-        header(q ? t("Found") : at == "now" ? "" : at == "settings" ? t("Settings") : r != none ? r.name : t(GROUPS[at]?.first ?? "")) { if net.state == "late" { ring(none, 15); small("The home does not answer. Trying again…") }; if r != none and not q and (lists[at] ?? []).some({ it.dom == "light" and it.s == "on" }) { let id = r.id; button("Lights off", symbol: "lightbulb") { let l = (lists[at] ?? []).filter({ it.dom == "light" }).map({ it.id }); spawn { try { call_("light", "turn_off", l) } catch e { oops(e) } } } } }
-        scroll { column(gap: 20, align: .fill) {
-            if q { let l = shown(); if l.empty { nothing("magnifying-glass", "Nothing found", "") } else { listing_(l) } }
-            else if at == "now" { overview() }
-            else if at == "settings" { settings_() }
-            else { let l = lists[at] ?? []; if l.empty { nothing("house-simple", "Nothing here yet", "Things get their room in Home Assistant, under Settings and Areas.") } else if GROUPS[at] != none { cards(l) } else { listing_(l) } }
-        }.padding(22, 4).padding(bottom: 30).maxWidth(at == "settings" and not q ? 680 : 1500) }.fill().id("b" + at + (q ? "q" : ""))
-    }.fill()
 }
 component toast() { let r = remark; row(gap: 10) { if r.bad { symbol("warning.fill", 16).color(#ff9f0a) }; text((r.text), 13).weight(550).lines(3).maxWidth(420) }.padding(16, 10).round(10).glass(.panel).border(.line, 1).shadow(20, 8) }
 
 component wrong_() { if door.wrong != "" { text((door.wrong), 12.5).color(.red).enter(.pop) } }
 component go2(run, name = "Continue") { wrong_(); row(gap: 8) { if door.step != "url" { button("Back", style: .plain) { door.step = "url"; door.wrong = "" } }; gap(); button(door.busy ? "One moment…" : name, style: .main, disabled: door.busy) { run() } } }
 let FIELDS = [username: "Name", password: "Password", code: "Code"]
-component welcome() { let s = net.state
-    stack { stack { gap() }.fill().background(app.dark ? gradient(#0d2a36, #101014, kind: "slant") : gradient(#dff4fd, #f7f7fa, kind: "slant"))
-        if s == "broken" { nothing("warning-circle", "The app cannot go on", net.text ?? "") }
-        else if s == "connecting" { column(gap: 14, align: .center) { appIcon(76).round(18); ring(none, 26); text((t("Looking for {}…", home_.url)), 13.5).color(.text2); if (net.text ?? "") != "" { text((net.text), 12.5).color(.text2).maxWidth(420); row(gap: 8) { button("Try now") { spawn { dial() } }; button("Another home", style: .plain) { out() } } } } }
-        else { row(gap: 56) {
-            column(gap: 18) { appIcon(76).round(18).enter(.pop); text("Home Assistant", 32).weight(750); small(t("for astraOS")); text(t("Your rooms, lights and everything else at home, on astraOS."), 15).color(.text2); small(t("Unofficial. Not affiliated with the Open Home Foundation or Nabu Casa.")); button("App Info", style: .plain) { open("info") }.offset(-15, 0) }.width(330)
-            column(gap: 14, align: .fill) {
-                if door.step == "url" {
-                    text("Where is your home?", 21).weight(650); text("The address with which you open Home Assistant in a browser.", 13.5).color(.text2)
-                    field($door.url, hint: "homeassistant.local", onEnter: { reach() }).focus().id("u")
-                    let u = whole_(door.url); if u != "" { small(u); if open_(u) { small("This address is not encrypted: others on the way can read along.").color(.orange) } }
-                    go2({ reach() })
-                } else if door.step == "login" {
-                    text(door.id == "mfa" ? "The second step" : "Sign in", 21).weight(650); text(door.id == "mfa" ? t("Write the code from your app for codes.") : t("With the name and password of your Home Assistant. They go only there."), 13.5).color(.text2)
-                    for i, f in door.fields { let k = f.name; if f.type == "select" { picker((f.options ?? []).map({ [id: it[0], name: it[1]] }), $door.data[k]) } else { field($door.data[k], hint: FIELDS[k] ?? k, secret: k == "password", onEnter: { login() }).focus(i == 0).id(door.flow + k) } }
-                    go2({ login() }, "Sign in"); button("Use a token instead", style: .plain) { door.step = "token"; door.wrong = "" }
-                } else {
-                    text("A token", 21).weight(650); text("In Home Assistant, open your profile, then Security, and make a long-lived access token.", 13.5).color(.text2)
-                    field($door.token, hint: "Token", secret: true, onEnter: { byToken() }).focus().id("t"); go2({ byToken() }, "Sign in")
-                }
-            }.width(330)
-        } }
-    }.fill()
+component doorForm() {
+    column(gap: 14, align: .fill) {
+        if door.step == "url" {
+            text("Where is your home?", 21).weight(650); text("The address with which you open Home Assistant in a browser.", 13.5).color(.text2)
+            field($door.url, hint: "homeassistant.local", onEnter: { reach() }).focus().id("u")
+            let u = whole_(door.url); if u != "" { small(u); if open_(u) { small("This address is not encrypted: others on the way can read along.").color(.orange) } }
+            go2({ reach() })
+        } else if door.step == "login" {
+            text(door.id == "mfa" ? "The second step" : "Sign in", 21).weight(650); text(door.id == "mfa" ? t("Write the code from your app for codes.") : t("With the name and password of your Home Assistant. They go only there."), 13.5).color(.text2)
+            for i, f in door.fields { let k = f.name; if f.type == "select" { picker((f.options ?? []).map({ [id: it[0], name: it[1]] }), $door.data[k]) } else { field($door.data[k], hint: FIELDS[k] ?? k, secret: k == "password", onEnter: { login() }).focus(i == 0).id(door.flow + k) } }
+            go2({ login() }, "Sign in"); button("Use a token instead", style: .plain) { door.step = "token"; door.wrong = "" }
+        } else {
+            text("A token", 21).weight(650); text("In Home Assistant, open your profile, then Security, and make a long-lived access token.", 13.5).color(.text2)
+            field($door.token, hint: "Token", secret: true, onEnter: { byToken() }).focus().id("t"); go2({ byToken() }, "Sign in")
+        }
+    }
 }
 
 // What it is, who made what, and that the makers of Home Assistant did not
 let WHAT = [
     ["Not affiliated", "This is not an official app. The Open Home Foundation and Nabu Casa, Inc. neither made, approve nor support it. “Home Assistant” and its logo are trademarks of the Open Home Foundation and only say which server the app connects to."],
-    ["Your home and nobody else", "The app speaks only with the address that you give it. The sign-in is kept on this computer, where other apps cannot read it."],
+    ["Your home and nobody else", (phone_ ? "The app speaks only with the address that you give it. The sign-in is kept on this phone, where other apps cannot read it." : "The app speaks only with the address that you give it. The sign-in is kept on this computer, where other apps cannot read it.")],
     ["Made with", "The WebSocket and REST interfaces that Home Assistant offers to every app, and the libraries tungstenite and rustls by their authors (MIT or Apache 2.0). No code of Home Assistant is in it."],
     ["What it cannot do", "Setting up new devices, writing automations and live pictures with sound are in Home Assistant itself. Cameras show one picture a second."],
     ["Free software", "GNU GPL 3 or later. The icon belongs to the Open Home Foundation."]]
@@ -126,29 +95,3 @@ component infoBody() { column(gap: 14, align: .fill) {
     row(gap: 9) { symbol("file-text", 16).color(.text2); text("Licences of everything in this app", 13) }.padding(10, 7).round(8).hover().press(0.97).onTap { let p = try app.program("LICENCES.txt"); if p != none { app.open(p) } }
     for l in [["Source of this app", "https://github.com/tsryzenstech/home-assistant-for-astraos"], ["Home Assistant", "https://www.home-assistant.io"], ["tungstenite", "https://github.com/snapview/tungstenite-rs"], ["rustls", "https://github.com/rustls/rustls"]] { row(gap: 9) { symbol("arrow-square-out", 16).color(.text2); text(l[0], 13) }.padding(10, 7).round(8).hover().press(0.97).onTap { app.open(l[1]) } }
 } }
-window info "App Info", width: 480, height: 620, minWidth: 380 { scroll { infoBody().padding(22).padding(top: 48) }.fill() }
-
-window main "Home Assistant (for astraOS)", width: 1120, height: 740, minWidth: 760, minHeight: 480 {
-    let n = gen
-    stack {
-        if net.state in ["online", "late"] { split { side_(); body_() } } else { welcome() }
-        if remark != none { toast().at(0.5, 0).offset(0, 62).enter(.pop).exit(.fade) }
-        if more != none and ents[more.id] != none { more_() }
-    }.fill()
-}
-menu "Home" {
-    let on = net.state in ["online", "late"]
-    command("Search", symbol: "magnifying-glass", keys: "cmd+k", disabled: not on) { win.focus("find") }
-    command("All lights off", symbol: "lightbulb", keys: "cmd+shift+l", disabled: not on) { spawn { try { call_("light", "turn_off", "all") } catch e { oops(e) } } }
-    line()
-    command("Connect again", symbol: "arrows-clockwise", keys: "cmd+r", disabled: demo or not on) { if engine != none { engine.end() } else { spawn { dial() } } }
-    line()
-    command("App Info", symbol: "info") { open("info") }
-}
-menu "View" {
-    let on = net.state in ["online", "late"]
-    command("Overview", symbol: "house-line", keys: "cmd+1", disabled: not on) { go_("now") }
-    for i, r in rooms.take(8) { let k = "room " + r.id; command((r.name), symbol: r.sign, keys: "cmd+" + str(i + 2)) { go_(k) } }
-    line()
-    command("Settings", symbol: "gear-six", keys: "cmd+comma", disabled: not on) { go_("settings") }
-}

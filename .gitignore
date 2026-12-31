@@ -4,3 +4,4 @@ engine/target/
 app/bin/
 *.apkg
 *.key
+app/phone/bin/

@@ -40,3 +40,25 @@ jobs:
         with:
           name: engine-${{ matrix.arch }}
           path: out/
+  phone:
+    strategy:
+      matrix:
+        arch: [aarch64, x86_64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add ${{ matrix.arch }}-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine
+          key: ${{ matrix.arch }}
+      - run: |
+          n=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin; t=${{ matrix.arch }}-linux-android; u=${t//-/_}
+          export CC_$u=$n/${t}34-clang AR_$u=$n/llvm-ar CARGO_TARGET_${u^^}_LINKER=$n/${t}34-clang RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --release --locked --target $t && ls -l target/$t/release/home-engine
+        working-directory: engine
+      - uses: actions/upload-artifact@v7
+        with:
+          name: phone-${{ matrix.arch }}
+          path: engine/target/${{ matrix.arch }}-linux-android/release/home-engine

@@ -25,15 +25,15 @@ It speaks only with your own server, at the address that you give it.
 
 ## On phones
 
-On a phone with astraOS it shows the pages of your own Home Assistant, dressed for a phone: a bar of its own below, back by the edge, downloads and
-sharing with those of the system, and sign-in and history apart from the browser. The common half of such apps is
-[mobile/clients/site](https://github.com/tnuproject/astraos/tree/mobile/mobile/clients/site) of astraOS; what is special to
-this one is `app/phone/src/site.lyra`. It asks for
-their address first and speaks with no other place.
+On a phone with astraOS it is the same app with the same engine, laid out for a phone: the overview, the rooms, everything and
+the settings on a bar of glass below, one page after the other, back by the edge. Only `app/phone/src/frame.lyra` is different
+there; it stands in the place of `app/src/frame.lyra`. If one wishes it (Settings, "Stay when the app is closed") it goes on
+listening for what the home wants to say while nobody looks; after a restart of the phone it has to be opened once.
 
 ## Building
 
-GitHub Actions build the engine for x86_64 and 64-bit ARM (`.github/workflows/engine.yml`) and try it
+GitHub Actions build the engine for x86_64 and 64-bit ARM, and for phones (they go into `app/phone/bin/android-aarch64`
+and `app/phone/bin/android-x86_64`) (`.github/workflows/engine.yml`) and try it
 with a real Home Assistant (`engine/try.py`). With the programs in `app/bin/linux-x86_64` and
 `app/bin/linux-aarch64`,
 

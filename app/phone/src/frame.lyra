@@ -1,0 +1,67 @@
+// How the home lies on a phone: four places below, as glass over them, and one page after the other.
+let phone_ = true
+/// Letters are a little larger here: one reads them at arm's length.
+func z(n) { return n * 1.12 }
+state place_ = "overview"           // now, rooms, all, settings
+state info_ = false
+func under_() { return app.bottom + (deep_() ? 14 : 76) }
+func deep_() { return (place_ == "rooms" or place_ == "all") and at != "overview" and at != "settings" }
+
+component foot_() { row(gap: 0) { for x in [["overview", "house-line", "Overview"], ["rooms", "door", "Rooms"], ["all", "squares-four", "Everything"], ["settings", "gear-six", "Settings"]] { let id = x[0]; let on = place_ == id
+    column(gap: 2, align: .center) { symbol(on ? x[1] + ".fill" : x[1], 22).color(on ? .accent : .text); text(t(x[2]), 10).weight(on ? 700 : 600).color(on ? .text : .text2).lines(1, fit: true) }.fillWidth().press(0.88).onTap { place_ = id; if id == "settings" { go_("settings") } else { go_("overview") } } }
+    }.padding(8, 0).height(60).round(30).glass(.panel).border(.line, 1).shadow(24, 10, #00000040).maxWidth(480) }
+component top_(name) { row(gap: 8) { text(name, 28).weight(700).lines(1).fillWidth(); if net.state == "late" { ring(none, 17) } }.padding(18, 0).height(52) }
+component finds_() { row { search($find).id("find").fillWidth() }.padding(14, 0).padding(bottom: 10) }
+component line2_(k, sign, name, more_) { row(gap: 13) { stack { symbol(sign, 19).color(.accent) }.size(38, 38).round(11).background(.accent.fade(0.13)); column(gap: 1) { text(name, 16).weight(550).lines(1); if more_ != "" { text(more_, 13).color(.text2).lines(1) } }.fillWidth(); symbol("caret-right", 14).color(.text3) }.padding(14, 9).press(0.985).id(k).onTap { go_(k) } }
+/// What is on in there, in a few words.
+func gist_(k) { let l = lists[k] ?? []; let n = l.tally({ it.dom == "light" and it.s == "on" }); let c = l.find({ it.a.device_class == "temperature" and it.dom == "sensor" }); let o = []; if c != none { o.add(say(c)) }; o.add(n == 0 ? t(l.count == 1 ? "One thing" : "{} things", l.count) : n == 1 ? t("One light is on") : t("{} lights are on", n)); return o.join(" · ") }
+
+component rooms_() { top_(t("Rooms")); scroll { column(gap: 14, align: .fill) {
+    if rooms.empty { nothing("house-simple", "Nothing here yet", "Things get their room in Home Assistant, under Settings and Areas.") }
+    for f in rooms.map({ it.floor }).unique() { let k = f; column(gap: 7, align: .fill) { if f != "" { text(f, 13).weight(600).color(.text2).padding(4, 0) }; column(gap: 0, align: .fill) { for r in rooms.filter({ it.floor == k }) { line2_("room " + r.id, r.sign, r.name, gist_("room " + r.id)) } }.round(20).background(.card).clip() } }
+}.padding(left: 14, right: 14, top: 2, bottom: under_()) }.fill() }
+component all_() { top_(t("Everything")); finds_(); scroll { column(gap: 14, align: .fill) {
+    if find.trim() != "" { let l = shown(); if l.empty { nothing("magnifying-glass", "Nothing found", "") } else { listing_(l) } }
+    else { column(gap: 0, align: .fill) { for g, x in GROUPS { let k = g; let l = lists[k] ?? []; if not l.empty { line2_(k, x[1], t(x[0]), gist_(k)) } } }.round(20).background(.card).clip() }
+}.padding(left: 14, right: 14, top: 2, bottom: under_()) }.fill() }
+component deepPage() { let k = at; let r = k.starts("room ") ? rooms.find({ "room " + it.id == k }) : none; let l = lists[k] ?? []
+    column(gap: 0, align: .fill) {
+        row(gap: 4) { iconButton("caret-left", tip: "Back") { go_("overview") }; text(r != none ? r.name : t(GROUPS[k]?.first ?? ""), 18).weight(650).lines(1).fillWidth(); if l.some({ it.dom == "light" and it.s == "on" }) { button("Lights off", symbol: "lightbulb") { let i = l.filter({ it.dom == "light" }).map({ it.id }); spawn { try { call_("light", "turn_off", i) } catch e { oops(e) } } } } }.padding(left: 8, right: 14).height(52)
+        scroll { column(gap: 20, align: .fill) { if l.empty { nothing("house-simple", "Nothing here yet", "") } else if GROUPS[k] != none { cards(l) } else { listing_(l) } }.padding(left: 14, right: 14, top: 4, bottom: app.bottom + 16) }.fill()
+    }.fill().padding(top: app.top).background(.window)
+}
+component pages_() { column(gap: 0, align: .fill) {
+    if place_ == "rooms" { rooms_() } else if place_ == "all" { all_() }
+    else if place_ == "settings" { top_(t("Settings")); scroll { column(gap: 20, align: .fill) { settings_() }.padding(left: 14, right: 14, top: 4, bottom: under_()) }.fill() }
+    else { scroll { column(gap: 20, align: .fill) { overview() }.padding(left: 14, right: 14, top: 10, bottom: under_()) }.fill() }
+}.fill().padding(top: app.top) }
+
+component welcome() { let s = net.state
+    stack { stack { gap() }.fill().background(app.dark ? gradient(#0d2a36, #101014, kind: "slant") : gradient(#dff4fd, #f7f7fa, kind: "slant"))
+        if s == "broken" { nothing("warning-circle", "The app cannot go on", net.text ?? "") }
+        else { scroll { column(gap: 24, align: .center) {
+            column(gap: 8, align: .center) { appIcon(84).round(20).enter(.pop); text("Home Assistant", 28).weight(750); if s != "connecting" { text(t("Your rooms, lights and everything else at home, on astraOS."), 15).color(.text2).align(.center).maxWidth(300) } }
+            if s == "connecting" { ring(none, 28); text(t("Looking for {}…", home_.url), 14).color(.text2).align(.center); if (net.text ?? "") != "" { text(net.text, 13).color(.text2).align(.center).maxWidth(320); row(gap: 8) { button("Try now", style: .main) { spawn { dial() } }; button("Another home", style: .plain) { out() } } } }
+            else { doorForm().maxWidth(340) }
+            column(gap: 0, align: .center) { text(t("Unofficial. Not affiliated with the Open Home Foundation or Nabu Casa."), 12.5).color(.text2).align(.center).maxWidth(320); button("App Info", style: .plain) { info_ = true } }
+        }.padding(left: 22, right: 22, top: app.top + 44, bottom: app.bottom + 24) }.fill() }
+    }.fill()
+}
+
+window main "Home Assistant (for astraOS)", width: 384, height: 832 {
+    let n = gen; let in_ = net.state in ["online", "late"]
+    if info_ { app.back { info_ = false } }
+    else if more != none { app.back { more = none } }
+    else if in_ and deep_() { app.back { go_("overview") } }
+    else if in_ and place_ != "overview" { app.back { place_ = "overview"; go_("overview") } }
+    stack {
+        if in_ {
+            stack { pages_() }.fill().id(place_).enter(.fade)
+            if not deep_() { stack { foot_() }.padding(left: 14, right: 14, bottom: app.bottom + 4).at(0.5, 1).enter(.up).exit(.down) }
+            if deep_() { stack { deepPage() }.fill().id("deep").enter(.right).exit(.right) }
+        } else { welcome() }
+        if info_ { column(gap: 0, align: .fill) { row(gap: 4) { iconButton("caret-left", tip: "Back") { info_ = false }; text("App Info", 18).weight(650) }.padding(left: 8, right: 14).height(52); scroll { infoBody().padding(left: 20, right: 20, top: 8, bottom: app.bottom + 20) }.fill() }.fill().padding(top: app.top).background(.window).enter(.right).exit(.right) }
+        if remark != none { toast().at(0.5, 0).offset(0, app.top + 56).enter(.pop).exit(.fade) }
+        if more != none and ents[more.id] != none { more_() }
+    }.fill().bare(edges: true).background(.window)
+}
